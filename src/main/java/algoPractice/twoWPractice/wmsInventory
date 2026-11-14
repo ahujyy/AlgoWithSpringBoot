@@ -1,3 +1,13 @@
+推荐的整体架构：Redis 预扣 + DB 最终账本 + MQ 异步落库 + 对账补偿
+
+“高并发库存扣减，我会先确认库存模型和一致性要求。通常电商接受预占强一致、落库最终一致。
+整体链路是：入口限流削峰，Redis 用 Lua 做原子预扣并写幂等键，热点 SKU 做分桶分散单 key 压力；
+预扣成功后发 MQ 异步落库，DB 用条件更新 available >= n 做最终账本，消费端用 orderId+skuId 幂等；
+支付成功把 locked 转 sold，超时释放用状态机 CAS 防并发；
+最后靠对账补偿 Redis 与 DB、订单与库存之间的不一致。
+顺序上先 Redis 后 DB，宁可少卖不可超卖。Redis 故障时降级限流，DB 兜底。监控超卖数、落库失败率、MQ 积压和预占未确认时长。”
+
+
 Redis：
     开启 AOF（Append Only File） 且设置 appendfsync everysec（每秒刷盘）。这样即使极端宕机，最多损失 1 秒内的扣减数据。写 AOF 缓冲区---->刷盘（Flush to Disk）
     AOF（Append Only File）本质上就是 Redis 的 WAL（Write-Ahead Logging，预写日志）。可以 replay 命令，恢复数据。 三种级别：
