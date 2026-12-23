@@ -171,6 +171,7 @@ Bean A 经历的阶段：
 
 **追问：** catch 后如何回滚？重抛符合规则的异常，配置 `rollbackFor`，或显式 `setRollbackOnly()`。  
 **易错点：** 数据库事务不能撤回已发送的 HTTP 请求、邮件或已被外部系统接收的消息。
+**补充说明：** 声明式事务默认回滚：Spring @Transactional 默认只对 RuntimeException 和 Error 回滚，对受检查异常默认不回滚（除非显式配 rollbackFor）。
 
 ### 14. 描述一次 Spring MVC 请求的完整流程。
 
