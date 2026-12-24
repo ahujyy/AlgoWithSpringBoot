@@ -280,8 +280,8 @@ public class CompletableFutureOperatorsDemo {
 
 thenApply 与 thenCompose 的核心区别不是 后面的函数是不是大概率重新提交到线程执行，还是在当前 task 的 work 线程执行。
 
-当当前 future 已经有结果时， thenApply 和thenCompose 都会在当前调用主线程执行，如果没有，就挂到 task 的 worker 线程执行，
-[只是thenCompose里的函数执行会快，因为thenCompose 后面的函数是要返回CompletableFuture, 是要异步执行。]----错误，thenCompose 的函数也可能先执行很多逻辑，最终才提交异任务返回CompletableFuture
+当当前 future 已经有结果时， thenApply 和thenCompose 都会在当前调用主线程执行，如果没有，就挂到 task 的 worker 线程执行（这里讨论的是回调逻辑，也就包含构造后面一个CF的逻辑，而不是CF本身），
+thenCompose 的函数也可能先执行很多逻辑，最终才提交异任务返回CompletableFuture(这里的CompletableFuture可以是supplyaysc创建，也可以是外面创建好传过来的，CompletableFuture在创建的时候已经指定了executor，除completedFuture(x) 这种外。)
 
 如果要剪除当前主线程允许的可能性，直接用`thenApplyAsync/thenComposeAsync`
 
