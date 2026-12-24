@@ -1,19 +1,20 @@
-#### 计算实时 Top K 热点
+# 计算实时 Top K 热点
 
-###  知识点：
+## 知识点：
+
 state 绑定在当前 Subtask（算子实例）上、并且严格按 Key 隔离”的托管状态（Managed State），不是全局的。
-和算子的普通变量的区别：
-1，可恢复： Flink State  Flink 会定期把状态做快照（Checkpoint）持久化到远端存储（如 HDFS / OSS）
-2，避免内存 OOM，Flink State如果配合 RocksDB 状态后端，Flink 可以把海量的 state数据自动序列化并溢写到本地 SSD 磁盘上。内存里只保留热点索引，能够支撑 TB 级别的大状态。
-3，自动生命周期管理。Flink 框架会自动帮你管理 Key 的隔离。当当前的 Key（比如某个 windowEnd）处理完后，配合 Flink 的 TTL（生存时间）或手动 clear()，框架会安全地回收资源。
 
-timeservice 也是绑定在当前 Subtask（算子实例）上。 
+**和算子的普通变量的区别：**
 
+- 1，可恢复： Flink State  Flink 会定期把状态做快照（Checkpoint）持久化到远端存储（如 HDFS / OSS）
+- 2，避免内存 OOM，Flink State如果配合 RocksDB 状态后端，Flink 可以把海量的 state数据自动序列化并溢写到本地 SSD 磁盘上。内存里只保留热点索引，能够支撑 TB 级别的大状态。
+- 3，自动生命周期管理。Flink 框架会自动帮你管理 Key 的隔离。当当前的 Key（比如某个 windowEnd）处理完后，配合 Flink 的 TTL（生存时间）或手动 clear()，框架会安全地回收资源。
 
-watermark 从算子 A 传到 算子 B， 如果 A 的并行度是 2， 而 B 是 4，  每个 B 的实例里有2 个 channel，分别对应 A 的两个实例，比如B的实例 B1 里channel C1 读到了 WatermarkA， C2里
-还没有读到， 那 C1 会暂停处理数据，直到等C2 的 WatermarkA吗
+timeservice 也是绑定在当前 Subtask（算子实例）上。
 
+watermark 从算子 A 传到 算子 B， 如果 A 的并行度是 2， 而 B 是 4，  每个 B 的实例里有2 个 channel，分别对应 A 的两个实例，比如B的实例 B1 里channel C1 读到了 WatermarkA， C2里还没有读到， 那 C1 会暂停处理数据，直到等C2 的 WatermarkA吗
 
+```java
 import org.apache.flink.api.common.functions.AggregateFunction;
 import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.state.MapStateDescriptor;
@@ -256,9 +257,11 @@ public class FlinkTwoStageTopNJob {
         @Override public void cancel() { running = false; }
     }
 }
+```
 
+## FlinkSQL
 
-------------------------------------- FlinkSQL -------------------------------------
+```sql
 -- 1. 定义滑动窗口聚合
 WITH WindowAgg AS (
   SELECT 
@@ -280,3 +283,4 @@ RankedSkus AS (
 )
 
 SELECT * FROM RankedSkus WHERE rn <= 10;
+```

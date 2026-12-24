@@ -1,31 +1,41 @@
-##在风控系统（FDS 2.0）中，需要统计“过去 1 分钟内，同一个用户对同一个 SKU 的点击次数”。请在内存中实现一个滑动窗口计数器。如果瞬时 QPS 达到 10万，你怎么保证它的高并发安全与内存控制？ 这个场景题怎么做？
+## 在风控系统（FDS 2.0）中，需要统计“过去 1 分钟内，同一个用户对同一个 SKU 的点击次数”。请在内存中实现一个滑动窗口计数器。如果瞬时 QPS 达到 10万，你怎么保证它的高并发安全与内存控制？ 这个场景题怎么做？
 
 ### 知识点
-####
+
+---
+
 1，与 LongAdder、AtomicLong 的核心对比
-特性	AtomicLong	LongAdder	LongAccumulator
-操作类型	精确原子更新 (CAS, getAndSet 等)	仅加/减	任意可结合可交换的二元运算
-高并发写性能	差（热点争用）	极高	极高（同 LongAdder）
-读性能	极快（直接读 volatile 值）	较慢（需合并 Cell）	较慢（需合并 Cell）
-一致性	强一致性（每次操作都可见）	最终一致性（sum 非快照）	最终一致性（get 非快照）
-典型场景	ID 生成器、状态标志、并发控制	QPS 计数、访问量	全局最大值/最小值（math.min max 函数）、自定义统计量
+
+| 特性 | AtomicLong | LongAdder | LongAccumulator |
+| --- | --- | --- | --- |
+| 操作类型 | 精确原子更新 (CAS, getAndSet 等) | 仅加/减 | 任意可结合可交换的二元运算 |
+| 高并发写性能 | 差（热点争用） | 极高 | 极高（同 LongAdder） |
+| 读性能 | 极快（直接读 volatile 值） | 较慢（需合并 Cell） | 较慢（需合并 Cell） |
+| 一致性 | 强一致性（每次操作都可见） | 最终一致性（sum 非快照） | 最终一致性（get 非快照） |
+| 典型场景 | ID 生成器、状态标志、并发控制 | QPS 计数、访问量 | 全局最大值/最小值（math.min max 函数）、自定义统计量 |
+
 LongAdder 其实是 LongAccumulator 的一个语法糖：
 
-java
+`java`
+
+```java
 LongAdder adder = new LongAdder();
 // 等价于
 LongAccumulator adder = new LongAccumulator((x, y) -> x + y, 0);
+```
 
 2， flink state变量都一个 key，用来全局获取。 算子里定义 state 变量 表示次变量是受 flink 托管的， 可能存在 rockDB 或者纯内存中 ， rockDB 会有序列化操作。
 
 3，Caffeine 号称“Java 缓存之王”， 本地内存，不像 redis ，不用序列化
 
+---
 
-#### 
 1，RPC 微服版本(Java 环形数组 + 本地内存)， 核心优势是可以实时拦截，几个 ms 之内。有两个小版本。 核心都是60 个 buckets 代表一分钟内每一秒的统计，秒数不等代表是至少上一分钟前的数据，计数要归零。
-    1.1 用 CurrentHashMap 分散竞争粒度。后面用 时间轮（HashedWheelTimer） 注册删除超 1/2 分钟不活跃 key （userID+productID）， 防止 OMM
-    1.2 用 Caffeine 来代替 CurrentHashMap， 可以设置 ttl，让不活跃的 key 删除， 防止 OOM
 
+- 1.1 用 CurrentHashMap 分散竞争粒度。后面用 时间轮（HashedWheelTimer） 注册删除超 1/2 分钟不活跃 key （userID+productID）， 防止 OMM
+- 1.2 用 Caffeine 来代替 CurrentHashMap， 可以设置 ttl，让不活跃的 key 删除， 防止 OOM
+
+```java
 // 在 Spring Boot Controller 或 RPC 实现类中
 @RestController
 public class AntiFraudController {
@@ -45,8 +55,11 @@ public class AntiFraudController {
         return Response.success();
     }
 }
+```
 
-##### ConcurrentHashMap版
+#### ConcurrentHashMap版
+
+```java
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -123,8 +136,11 @@ public class AntiFraudSlidingWindow {
         return totalClicks;
     }
 }
+```
 
-##### Coffein版
+#### Coffein版
+
+```java
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.util.concurrent.TimeUnit;
@@ -208,16 +224,15 @@ public class AntiFraudCaffeineFDS {
         return totalClicks <= 100;
     }
 }
+```
 
+2，Flink 版，绝对不要用 flink 的 timewindow ，太笨重，都受 flink 管理，默认是 rockDB，会撑爆(其实可以刷盘)。  还是利用环形数组来解决时间窗口。把计数放到 state 里去受 flink 管理，这样 checkpoint 可以使得程序更加健壮，keyby 操作让特定的用户和 product 在同一个实例，流式又使得计数没有竞争。缺点是延迟大于 RPC 版本，不能实时。
 
-2，Flink 版，绝对不要用 flink 的 timewindow ，太笨重，都受 flink 管理，默认是 rockDB，会撑爆(其实可以刷盘)。  还是利用环形数组来解决时间窗口。把计数放到 state 里去受 flink 管理，这样 checkpoint 可以
-    使得程序更加健壮，keyby 操作让特定的用户和 product 在同一个实例，流式又使得计数没有竞争。缺点是延迟大于 RPC 版本，不能实时。
+> 这里实现没有考虑到原生 timewindow 方案里的 watermark 支持， 比如：当新事件从数组的一个 slot 切换到 下一个 slot，也就是 index +1， 表明数据过了一个timewindow 的步长，
+> 新的一个timewindow 形成了， 需要统计里面所有数据，如果立马统计，就是不支持迟到数据统计，没有 watermark 概念。 另外新的事件来了，直接找到对应的槽位，把里面的值加 1，这样也
+> 没有区分是不是上轮留下的值。 这里每个事件来了就统计整个区间，不是按步长到了尾部再统计。
 
-##### 这里实现没有考虑到原生 timewindow 方案里的 watermark 支持， 比如：当新事件从数组的一个 slot 切换到 下一个 slot，也就是 index +1， 表明数据过了一个timewindow 的步长，
-##### 新的一个timewindow 形成了， 需要统计里面所有数据，如果立马统计，就是不支持迟到数据统计，没有 watermark 概念。 另外新的事件来了，直接找到对应的槽位，把里面的值加 1，这样也
-#### 没有区分是不是上轮留下的值。 这里每个事件来了就统计整个区间，不是按步长到了尾部再统计。
-
-
+```java
 StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
 // 1. 设置状态后端为 HashMapBackend
 env.setStateBackend(new HashMapStateBackend());
@@ -227,8 +242,9 @@ env.setStateBackend(new HashMapStateBackend());
 env.getCheckpointConfig().setCheckpointStorage("hdfs://namenode:4001/flink-checkpoints");
 // 3. 开启增量或者周期性 Checkpoint
 env.enableCheckpointing(60000); // 每 1 分钟做一次快照
+```
 
-
+```java
 StateTtlConfig ttlConfig = StateTtlConfig
     .newBuilder(org.apache.flink.api.common.time.Time.minutes(5)) // 5分钟没访问就自动蒸发
     .setUpdateType(StateTtlConfig.UpdateType.OnCreateAndWrite)   // 每次写入/修改时刷新生存时间
@@ -239,7 +255,9 @@ StateTtlConfig ttlConfig = StateTtlConfig
 ValueStateDescriptor<long[]> desc = new ValueStateDescriptor<>("window-bucket", long[].class);
 desc.enableTimeToLive(ttlConfig); // 注入 TTL 配置
 windowState = getRuntimeContext().getState(desc);
+```
 
+```java
 import org.apache.flink.api.common.functions.RichFlatMapFunction;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
@@ -312,26 +330,33 @@ public class FlinkPureMemoryWindowFunction extends RichFlatMapFunction<ClickEven
         }
     }
 }
+```
 
+#### 1. 10万 QPS 下，你怎么保证“高并发安全”和“极致吞吐”？
 
+**分流锁粒度（ConcurrentHashMap）：**
 
-1. 10万 QPS 下，你怎么保证“高并发安全”和“极致吞吐”？
-分流锁粒度（ConcurrentHashMap）：
 10万 QPS 听起来吓人，但由于它是“同一个用户 + 同一个 SKU”，在实际风控中，流量被数万个不同的 Key 彻底摊平。
+
 ConcurrentHashMap 底层使用 CAS 和红黑树的分段无锁化设计，在 Key 足够分散的情况下，几乎没有锁冲突。
 
-消灭锁竞争（LongAdder 阻击伪共享）：
+**消灭锁竞争（LongAdder 阻击伪共享）：**
+
 传统的原子类 AtomicLong 底层是 CAS 死循环。当 10万 QPS 撞向同一个热点商品时，多个 CPU 内核会疯狂修改同一个变量，导致 CPU 的 L1/L2 缓存行频繁失效（Cache Line Flashing）。
+
 我在这里使用的是 LongAdder。它在底层维护了一个 Cell[] 数组。当高并发涌入时，不同的线程会被路由到不同的 Cell 里独立累加，最后求 sum()。
+
 这直接把 CPU 的热点竞争转为了多 Cell 的内存分流，达到了真正的 $O(1)$ 无锁吞吐。
 
-单槽轻量锁（Lazy-Reset）：
+**单槽轻量锁（Lazy-Reset）：**
+
 当时间跨入新的一秒时，旧格子的清空仅锁住当前这 1 个 Slot（槽位），而不是锁住整条用户数据，且一秒只会触发一次 reset()，后续 10万流量依然是无锁的 increment() 进场。
 
+#### flink 按变化输出结果，没有变化不输出。 风控输出变量供机器学习和规则引擎用，变化触发规则引擎过规则，不要按时间窗口步长输出，用 changlog，
 
+#### f 状态是永久驻留内存、永不销毁的，得处理过期的不活跃的状态
 
-###### flink 按变化输出结果，没有变化不输出。 风控输出变量供机器学习和规则引擎用，变化触发规则引擎过规则，不要按时间窗口步长输出，用 changlog，
- ######f 状态是永久驻留内存、永不销毁的，得处理过期的不活跃的状态
+```sql
 -- 1. Flink SQL 自动维护 1 小时滑动窗口（1秒滑一次）
 SELECT 
     pcid,
@@ -341,7 +366,9 @@ FROM
 GROUP BY 
     pcid, 
     HOP(row_time, INTERVAL '1' SECOND, INTERVAL '1' HOUR);
+```
 
+```java
 // 核心救命代码：设置状态的过期时间
 // 如果一个 Key 在 1.5 小时内没有任何新数据进来，直接把它从内存里彻底抹去！
 tableEnv.getConfig().setIdleStateRetention(Duration.ofMinutes(90));
@@ -362,4 +389,4 @@ changelogStream.process(new KeyedProcessFunction<String, Row, Void>() {
         }
     }
 });
-
+```
