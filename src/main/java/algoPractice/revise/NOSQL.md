@@ -232,7 +232,7 @@ PRIMARY KEY (user_id, order_id) 其实就是联合主键， 同一个节点中�
 
 Cassandra 的Coordinator 可以是任何节点， 不光读的时候需要(ES 读的用 cordinatoring node)， 写的时候也需要。 它找到所有 replica 节点， 同时发送写请求， 然后等到写策略的副本数回复就确认写成功，回答客户端了。
 
-因为副本都是平等的，SimpleStrategy 就是 顺时针在 token ring 找 RF 个不同节点（不停的找vnode， 属于同一个 已经用过的 node 就跳过，Coordinator接着找）。NetworkTopologyStrategy 会考虑不同的 Data cener，还得考虑不同的机架。
+因为副本都是平等的，SimpleStrategy 就是 顺时针在 token ring 找 RF 个不同节点（不停的找vnode， 属于同一个 已经用过的 node 就跳过，Coordinator接着找）。NetworkTopologyStrategy 会考虑不同的 Data cener，还得考虑不同的机架。注意这里的token ring算法对所有表都一样，是集群level的， 不是表层级的，大家都是一样的，mongo的chunk分法每个collection可以不一样。
 
 Commit Log 相当于 Hbase WAL， 先写入Commit Log ，然后写入Memtable， 相当于 Hbase MemStore。 当 Memtable 达到条件后，会 Flush 成 SSTable，相当于 HFile， 也是不可变的磁盘文件。也有Compaction 整理磁盘文件。
 
